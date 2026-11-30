@@ -26,6 +26,7 @@ export type ReceiptVariant = "praxis" | "patient";
 export type ReceiptFormat = "a4" | "a5";
 export type ReceiptPdfDisposition = "attachment" | "inline";
 export type ReceiptDocumentType = "receipt" | "payment_request";
+export type TransferStage = "payment_information_issued" | "transfer_announced";
 
 export interface KassenBelegData {
   id: string;
@@ -35,6 +36,7 @@ export interface KassenBelegData {
   betrag: number | string | null;
   buchungstyp: "einnahme" | "ausgabe";
   zahlart: string;
+  transfer_stage?: TransferStage | null;
   zweck: string | null;
   notiz: string | null;
   quartal_jahr: number | null;
@@ -182,7 +184,13 @@ export function getReceiptAmountNote(
   const label = getReceiptPaymentLabel(beleg.zahlart);
   const datum = formatReceiptDate(beleg.kassen_datum || beleg.created_at);
   if (documentType === "payment_request") {
-    return `Zahlungsinformation erstellt am ${datum}. Der Zahlungseingang wird anschließend automatisch abgeglichen.`;
+    return t(
+      beleg.transfer_stage === "transfer_announced"
+        ? "kasse.document.announcedNote"
+        : "kasse.document.informationCreatedNote",
+      "de",
+      { date: datum }
+    );
   }
   if (beleg.buchungstyp === "ausgabe") {
     return `Ausgabe am ${datum} im Kassenbereich der Praxis dokumentiert.`;
@@ -197,7 +205,14 @@ export function getReceiptBookingLabel(
   beleg: KassenBelegData,
   documentType: ReceiptDocumentType = "receipt"
 ): string {
-  if (documentType === "payment_request") return "Überweisung offen";
+  if (documentType === "payment_request") {
+    return t(
+      beleg.transfer_stage === "transfer_announced"
+        ? "kasse.document.transferAnnouncedLabel"
+        : "kasse.document.informationIssuedLabel",
+      "de"
+    );
+  }
   if (beleg.buchungstyp === "ausgabe") return "Praxis-Ausgabe";
   if (!isReceiptReceived(beleg)) return "Zahlung angekündigt";
   return "Patientenzahlung";
@@ -277,7 +292,7 @@ export async function loadKassenBeleg(id: string): Promise<KassenBelegData | nul
   const { data, error } = await supabase
     .from("kassen_zahlungen")
     .select(
-      "id, patient_id, transaktion_id, kassen_datum, betrag, buchungstyp, zahlart, zweck, notiz, quartal_jahr, quartal_nummer, beleg_nr, created_at, patients:patient_id(vorname, nachname, ivoris_nummer)"
+      "id, patient_id, transaktion_id, kassen_datum, betrag, buchungstyp, zahlart, transfer_stage, zweck, notiz, quartal_jahr, quartal_nummer, beleg_nr, created_at, patients:patient_id(vorname, nachname, ivoris_nummer)"
     )
     .eq("id", id)
     .maybeSingle();

@@ -12,6 +12,7 @@ import {
   buildReceiptPdfHref,
   buildReceiptPreviewHref,
   type ReceiptDocumentType,
+  type TransferStage,
 } from "@/lib/kasse-receipt";
 
 // Empfangskonto der Praxis (Patientenkonto, steht auf jeder Rechnung).
@@ -135,6 +136,15 @@ function epcPayload(betrag: number, zweck: string): string {
   ].join("\n");
 }
 
+function resolvedTransferStage(row: { zahlart?: string; transfer_stage?: string | null }): TransferStage | null {
+  if (row.transfer_stage === "payment_information_issued" || row.transfer_stage === "transfer_announced") {
+    return row.transfer_stage;
+  }
+  if (row.zahlart === "qr_ueberweisung") return "payment_information_issued";
+  if (row.zahlart === "ueberweisung") return "transfer_announced";
+  return null;
+}
+
 const supabase = createBrowserClient();
 
 export default function KassePage() {
@@ -146,8 +156,9 @@ export default function KassePage() {
   const [patient, setPatient] = useState<any | null>(null);
   const [betrag, setBetrag] = useState("");
   const [zahlart, setZahlart] = useState<(typeof ZAHLARTEN)[number]["key"]>("qr_ueberweisung");
+  const [transferStage, setTransferStage] = useState<TransferStage>("payment_information_issued");
   const [guthaben, setGuthaben] = useState<number | null>(null);
-  const [bestaetigung, setBestaetigung] = useState<{ kzId: string; name: string; betrag: number; zahlart: string; datum: string; rest: number | null; buchungstyp: "einnahme" | "ausgabe"; documentType: ReceiptDocumentType } | null>(null);
+  const [bestaetigung, setBestaetigung] = useState<{ kzId: string; name: string; betrag: number; zahlart: string; datum: string; rest: number | null; buchungstyp: "einnahme" | "ausgabe"; documentType: ReceiptDocumentType; transferStage: TransferStage | null } | null>(null);
   const [notiz, setNotiz] = useState("");
   const [leistung, setLeistung] = useState<string>(LEISTUNGEN[0]);
   const [zweckManuell, setZweckManuell] = useState<string | null>(null);
@@ -217,6 +228,11 @@ export default function KassePage() {
   useEffect(() => { ladeTagesliste(); }, [kassenTag]);
   useEffect(() => { setSeite(1); }, [kassenTag, filterArt, filterBuchungstyp]);
   useEffect(() => {
+    if (zahlart !== "ueberweisung") {
+      setTransferStage("payment_information_issued");
+    }
+  }, [zahlart]);
+  useEffect(() => {
     if (buchungstyp === "ausgabe") {
       setPatient(null);
       setPatSearch("");
@@ -233,6 +249,14 @@ export default function KassePage() {
       setLeistung(LEISTUNGEN[0]);
     }
   }, [buchungstyp, leistung, zahlart]);
+
+  const pendingTransferStatus = (row: { zahlart?: string; transfer_stage?: string | null }) =>
+    t(
+      resolvedTransferStage(row) === "payment_information_issued"
+        ? "kasse.transfer.informationIssuedStatus"
+        : "kasse.transfer.announcedStatus",
+      locale
+    );
   // Anima-Balance-Saldo des gewaehlten Patienten laden
   useEffect(() => {
     if (!patient) { setGuthaben(null); return; }
@@ -280,10 +304,8 @@ export default function KassePage() {
       const lines = rows.map((row: any) => {
         const status = row.buchungstyp === "ausgabe"
           ? "Praxis-Ausgabe"
-          : row.zahlart === "qr_ueberweisung"
-          ? row.transaktion_id ? "Geldeingang da" : "Wartet auf Geldeingang"
-          : row.zahlart === "ueberweisung"
-          ? row.transaktion_id ? "Geldeingang da" : "Überweisung angekündigt"
+          : row.zahlart === "qr_ueberweisung" || row.zahlart === "ueberweisung"
+          ? row.transaktion_id ? "Geldeingang da" : pendingTransferStatus(row)
           : row.zahlart === "guthaben"
           ? "Vom Guthaben verrechnet"
           : row.zahlart === "bar"
@@ -518,6 +540,10 @@ export default function KassePage() {
 
     setSaving(true);
     const zeichen = buchungstyp === "einnahme" ? (patient?.ivoris_nummer || null) : null;
+    const storedTransferStage: TransferStage | null = buchungstyp === "einnahme"
+      && (zahlart === "qr_ueberweisung" || zahlart === "ueberweisung")
+        ? zahlart === "qr_ueberweisung" ? "payment_information_issued" : transferStage
+        : null;
     const zweckFinal = buchungstyp === "einnahme" && (zahlart === "qr_ueberweisung" || zahlart === "ueberweisung")
       ? (zweckManuell ?? `${leistung} ${zeichen || ""} ${patient?.nachname || ""}`).trim()
       : leistung;
@@ -526,6 +552,7 @@ export default function KassePage() {
       betrag: b,
       buchungstyp,
       zahlart,
+      transfer_stage: storedTransferStage,
       kassen_datum: buchungsdatum,
       zeichen,
       zweck: zweckFinal,
@@ -578,19 +605,23 @@ export default function KassePage() {
         rest: buchungstyp === "einnahme" && zahlart === "guthaben" ? Math.max(0, (guthaben ?? 0) - b) : null,
         buchungstyp,
         documentType: buchungstyp === "einnahme" && zahlart === "ueberweisung" ? "payment_request" : "receipt",
+        transferStage: storedTransferStage,
       });
     }
 
     setHinweis(
       buchungstyp === "ausgabe"
         ? `Ausgabe erfasst: ${b.toLocaleString("de-DE", { minimumFractionDigits: 2 })} € · ${leistung} · ${localDateFromIso(buchungsdatum).toLocaleDateString("de-DE")}${quartalAktiv ? ` · Q${quartalNummer} ${quartalJahr}` : ""}`
-        : `Erfasst: ${patient!.nachname}, ${patient!.vorname} · ${b.toLocaleString("de-DE", { minimumFractionDigits: 2 })} € · Zahlungsdatum ${localDateFromIso(buchungsdatum).toLocaleDateString("de-DE")}${zahlart === "guthaben" ? ` · vom Guthaben verrechnet, Rest ${Math.max(0, (guthaben ?? 0) - b).toLocaleString("de-DE", { minimumFractionDigits: 2 })} €` : ""}${quartalAktiv ? ` · Q${quartalNummer} ${quartalJahr}` : ""}`
+        : storedTransferStage
+          ? `${t(storedTransferStage === "payment_information_issued" ? "kasse.transfer.informationSaved" : "kasse.transfer.announcedSaved", locale)}: ${patient!.nachname}, ${patient!.vorname} · ${b.toLocaleString("de-DE", { minimumFractionDigits: 2 })} €`
+          : `Erfasst: ${patient!.nachname}, ${patient!.vorname} · ${b.toLocaleString("de-DE", { minimumFractionDigits: 2 })} € · Zahlungsdatum ${localDateFromIso(buchungsdatum).toLocaleDateString("de-DE")}${zahlart === "guthaben" ? ` · vom Guthaben verrechnet, Rest ${Math.max(0, (guthaben ?? 0) - b).toLocaleString("de-DE", { minimumFractionDigits: 2 })} €` : ""}${quartalAktiv ? ` · Q${quartalNummer} ${quartalJahr}` : ""}`
     );
     setPatient(null);
     setPatSearch("");
     setBetrag("");
     setNotiz("");
     setZweckManuell(null);
+    setTransferStage("payment_information_issued");
     setLeistung(buchungstyp === "ausgabe" ? AUSGABEN_ARTEN[0] : LEISTUNGEN[0]);
     setQuartalAktiv(false);
     setSaving(false);
@@ -695,7 +726,14 @@ export default function KassePage() {
 
           <label className="block">
             <span className="mb-1 flex items-center gap-1.5 text-xs font-medium text-praxis-500">
-              <CalendarDays size={14} /> Tatsächliches Zahlungsdatum
+              <CalendarDays size={14} /> {t(
+                zahlart === "qr_ueberweisung" || (zahlart === "ueberweisung" && transferStage === "payment_information_issued")
+                  ? "kasse.transfer.informationDate"
+                  : zahlart === "ueberweisung"
+                    ? "kasse.transfer.announcedDate"
+                    : "kasse.transfer.paymentDate",
+                locale
+              )}
             </span>
             <input
               className="input w-full"
@@ -705,7 +743,14 @@ export default function KassePage() {
               onChange={(e) => setBuchungsdatum(e.target.value)}
             />
             <span className="mt-1 block text-xs text-praxis-400">
-              Bei Nachträgen das Datum vom Zahlungsbeleg wählen – nicht das heutige Erfassungsdatum.
+              {t(
+                zahlart === "qr_ueberweisung" || (zahlart === "ueberweisung" && transferStage === "payment_information_issued")
+                  ? "kasse.transfer.informationDateHint"
+                  : zahlart === "ueberweisung"
+                    ? "kasse.transfer.announcedDateHint"
+                    : "kasse.transfer.paymentDateHint",
+                locale
+              )}
             </span>
           </label>
 
@@ -724,6 +769,48 @@ export default function KassePage() {
               ))}
             </select>
           </div>
+
+          {buchungstyp === "einnahme" && zahlart === "ueberweisung" ? (
+            <fieldset className="space-y-2 rounded-xl border border-surface-200 bg-surface-50 p-3">
+              <legend className="px-1 text-xs font-semibold text-praxis-600">
+                {t("kasse.transfer.intentTitle", locale)}
+              </legend>
+              {([
+                {
+                  value: "payment_information_issued" as const,
+                  title: t("kasse.transfer.issueInformation", locale),
+                  hint: t("kasse.transfer.issueInformationHint", locale),
+                },
+                {
+                  value: "transfer_announced" as const,
+                  title: t("kasse.transfer.alreadyInitiated", locale),
+                  hint: t("kasse.transfer.alreadyInitiatedHint", locale),
+                },
+              ]).map((option) => (
+                <label
+                  key={option.value}
+                  className={`flex cursor-pointer gap-3 rounded-lg border px-3 py-2.5 transition ${
+                    transferStage === option.value
+                      ? "border-[#3979b8] bg-[rgba(57,121,184,0.10)]"
+                      : "border-surface-200 bg-white"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="transfer-stage"
+                    value={option.value}
+                    checked={transferStage === option.value}
+                    onChange={() => setTransferStage(option.value)}
+                    className="mt-1"
+                  />
+                  <span>
+                    <strong className="block text-sm text-praxis-700">{option.title}</strong>
+                    <span className="mt-0.5 block text-xs leading-relaxed text-praxis-400">{option.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
 
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-praxis-500">{buchungstyp === "ausgabe" ? "Kategorie / Zweck der Ausgabe" : "Leistung (wofür wird gezahlt)"}</span>
@@ -794,7 +881,15 @@ export default function KassePage() {
           </label>
 
           <button className="btn-primary w-full py-3" onClick={speichern} disabled={saving}>
-            {saving ? "Speichert …" : buchungstyp === "ausgabe" ? "Ausgabe erfassen" : "Zahlung erfassen"}
+            {saving
+              ? "Speichert …"
+              : buchungstyp === "ausgabe"
+                ? "Ausgabe erfassen"
+                : zahlart === "qr_ueberweisung" || (zahlart === "ueberweisung" && transferStage === "payment_information_issued")
+                  ? t("kasse.transfer.createInformation", locale)
+                  : zahlart === "ueberweisung"
+                    ? t("kasse.transfer.recordAnnounced", locale)
+                    : "Zahlung erfassen"}
           </button>
 
         </div>
@@ -950,7 +1045,7 @@ export default function KassePage() {
                       {z.buchungstyp === "einnahme" && (z.zahlart === "qr_ueberweisung" || z.zahlart === "ueberweisung") ? (
                         z.transaktion_id
                           ? <span className="ml-1 font-semibold text-[#5f9339]">· eingegangen{z.eingang_typ === "echtzeit" ? " (Echtzeit)" : z.eingang_typ === "standard" ? " (Standard)" : ""}</span>
-                          : <span className="ml-1" title="Der Bankabgleich und die Nachverfolgung laufen automatisch im Hintergrund">· {z.abgleich_status === "mehrdeutig" ? "wird automatisch geklärt" : z.abgleich_status === "kein_geldeingang" ? "noch kein Geldeingang · Prüfung läuft weiter" : ["kein_eindeutiger_eingang", "system_nachverfolgung"].includes(z.abgleich_status) ? "Finanzsystem verfolgt Zahlung" : z.zahlart === "qr_ueberweisung" ? "wartet auf Geldeingang" : "Überweisung angekündigt"}</span>
+                          : <span className="ml-1" title="Der Bankabgleich und die Nachverfolgung laufen automatisch im Hintergrund">· {pendingTransferStatus(z)}</span>
                       ) : null}
                     </span>
                     <span className={`font-semibold ${z.buchungstyp === "ausgabe" ? "text-accent-coral" : ""}`}>
@@ -1048,7 +1143,7 @@ export default function KassePage() {
                 <span className="text-praxis-400">Status</span>
                 {detail.transaktion_id
                   ? <span className="font-semibold text-[#5f9339]">eingegangen{detail.eingang_typ === "echtzeit" ? " (Echtzeit)" : detail.eingang_typ === "standard" ? " (Standard)" : ""}</span>
-                  : <span>{detail.abgleich_status === "mehrdeutig" ? "Wird automatisch geklärt" : detail.abgleich_status === "kein_geldeingang" ? "Noch kein Geldeingang gefunden · automatische Prüfung bleibt aktiv" : ["kein_eindeutiger_eingang", "system_nachverfolgung"].includes(detail.abgleich_status) ? "Wird vom Finanzsystem automatisch nachverfolgt" : detail.zahlart === "qr_ueberweisung" ? "wartet auf Geldeingang" : "Überweisung angekündigt"}</span>}
+                  : <span>{pendingTransferStatus(detail)}</span>}
               </div>
             ) : null}
             {detailQr && !detail.transaktion_id ? (
@@ -1103,7 +1198,7 @@ export default function KassePage() {
         open={!!bestaetigung}
         onClose={() => setBestaetigung(null)}
         title={bestaetigung?.documentType === "payment_request"
-          ? t("kasse.document.created", locale)
+          ? t(bestaetigung.transferStage === "transfer_announced" ? "kasse.transfer.announcedSaved" : "kasse.transfer.informationSaved", locale)
           : bestaetigung?.buchungstyp === "ausgabe" ? "Ausgabe erfasst" : "Zahlung erfasst"}
       >
         {bestaetigung && (

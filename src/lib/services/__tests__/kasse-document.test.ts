@@ -7,6 +7,8 @@ import {
   canRenderPatientReceipt,
   canRenderPaymentRequest,
   formatReceiptIban,
+  getReceiptAmountNote,
+  getReceiptBookingLabel,
   getReceiptFilename,
   resolveReceiptDocumentType,
   type KassenBelegData,
@@ -20,6 +22,7 @@ function beleg(overrides: Partial<KassenBelegData> = {}): KassenBelegData {
     betrag: 295,
     buchungstyp: "einnahme",
     zahlart: "qr_ueberweisung",
+    transfer_stage: "payment_information_issued",
     kassen_datum: "2026-11-30",
     created_at: "2026-11-30T12:00:00.000Z",
     transaktion_id: null,
@@ -45,6 +48,19 @@ test("offene QR- und normale Überweisungen werden nur als Zahlungsinformation a
     assert.equal(resolveReceiptDocumentType(offen, "receipt"), "payment_request");
     assert.equal(getReceiptFilename(offen, "patient", "payment_request"), "Zahlungsinformation-kasse-123.pdf");
   }
+});
+
+test("Zahlungsinformation behauptet keine Überweisung, angekündigte Überweisung bleibt getrennt", () => {
+  const information = beleg({ transfer_stage: "payment_information_issued" });
+  assert.equal(getReceiptBookingLabel(information, "payment_request"), "Zahlungsinformation ausgegeben");
+  assert.match(getReceiptAmountNote(information, "payment_request"), /noch keine Überweisung gemeldet/);
+
+  const announced = beleg({
+    zahlart: "ueberweisung",
+    transfer_stage: "transfer_announced",
+  });
+  assert.equal(getReceiptBookingLabel(announced, "payment_request"), "Überweisung bereits veranlasst");
+  assert.match(getReceiptAmountNote(announced, "payment_request"), /als bereits veranlasst erfasst/);
 });
 
 test("bestätigte Überweisungen und unmittelbare Zahlarten ergeben eine Patientenquittung", () => {
