@@ -1,4 +1,5 @@
 import { createServerClient } from "@/lib/db/supabase";
+import { t } from "@/lib/i18n";
 
 export const PRAXIS_STAMMDATEN = {
   name: "Dr. Maria Elena Schubert",
@@ -6,6 +7,10 @@ export const PRAXIS_STAMMDATEN = {
   strasse: "Nikolaistr. 20 im Oelßner's Hof",
   ort: "04109 Leipzig",
   erfasstVon: "Praxis Schubert, Kasse",
+  bank: "Sparkasse Leipzig",
+  kontoinhaber: "Dr. Maria Elena Schubert",
+  iban: "DE03860555921090118941",
+  bic: "WELADE8LXXX",
 } as const;
 
 const ZAHLART_LABELS: Record<string, string> = {
@@ -20,6 +25,7 @@ const ZAHLART_LABELS: Record<string, string> = {
 export type ReceiptVariant = "praxis" | "patient";
 export type ReceiptFormat = "a4" | "a5";
 export type ReceiptPdfDisposition = "attachment" | "inline";
+export type ReceiptDocumentType = "receipt" | "payment_request";
 
 export interface KassenBelegData {
   id: string;
@@ -48,6 +54,10 @@ export function parseReceiptVariant(value?: string | null): ReceiptVariant {
 
 export function parseReceiptFormat(value?: string | null): ReceiptFormat {
   return value === "a5" ? "a5" : "a4";
+}
+
+export function parseReceiptDocumentType(value?: string | null): ReceiptDocumentType {
+  return value === "payment_request" ? "payment_request" : "receipt";
 }
 
 export function sanitizeReturnTo(value?: string | null): string | null {
@@ -107,13 +117,43 @@ export function canRenderPatientReceipt(beleg: KassenBelegData): boolean {
   return beleg.buchungstyp !== "ausgabe" && isReceiptReceived(beleg);
 }
 
-export function getReceiptDocumentTitle(beleg: KassenBelegData, variant: ReceiptVariant): string {
+export function canRenderPaymentRequest(beleg: KassenBelegData): boolean {
+  return beleg.buchungstyp === "einnahme"
+    && ["qr_ueberweisung", "ueberweisung"].includes(beleg.zahlart)
+    && !isReceiptReceived(beleg);
+}
+
+export function resolveReceiptDocumentType(
+  beleg: KassenBelegData,
+  requested: ReceiptDocumentType
+): ReceiptDocumentType {
+  if (canRenderPaymentRequest(beleg)) return "payment_request";
+  return requested === "payment_request" ? "receipt" : requested;
+}
+
+export function formatReceiptIban(value: string): string {
+  return value.replace(/\s/g, "").replace(/(.{4})/g, "$1 ").trim();
+}
+
+export function getReceiptDocumentTitle(
+  beleg: KassenBelegData,
+  variant: ReceiptVariant,
+  documentType: ReceiptDocumentType = "receipt"
+): string {
+  if (documentType === "payment_request") return t("kasse.document.paymentRequest", "de");
   if (beleg.buchungstyp === "ausgabe") return "Interner Kassenbeleg";
   if (!isReceiptReceived(beleg)) return "Praxisbeleg";
   return variant === "patient" ? "Zahlungsquittung" : "Praxisquittung";
 }
 
-export function getReceiptIntro(beleg: KassenBelegData, variant: ReceiptVariant): string {
+export function getReceiptIntro(
+  beleg: KassenBelegData,
+  variant: ReceiptVariant,
+  documentType: ReceiptDocumentType = "receipt"
+): string {
+  if (documentType === "payment_request") {
+    return "Bitte überweisen Sie den unten genannten Betrag mit dem angegebenen Verwendungszweck. Dieses Dokument bestätigt noch keinen Zahlungseingang.";
+  }
   if (beleg.buchungstyp === "ausgabe") {
     return "Interne Dokumentation einer im Kassenbereich der Praxis erfassten Ausgabe. Dieses Dokument ist keine Rechnung.";
   }
@@ -126,14 +166,24 @@ export function getReceiptIntro(beleg: KassenBelegData, variant: ReceiptVariant)
   return "Quittung über eine im Kassenbereich der Praxis erfasste Zahlung. Dieses Dokument ist keine Rechnung.";
 }
 
-export function getReceiptAmountLabel(beleg: KassenBelegData): string {
+export function getReceiptAmountLabel(
+  beleg: KassenBelegData,
+  documentType: ReceiptDocumentType = "receipt"
+): string {
+  if (documentType === "payment_request") return "Zu überweisender Betrag";
   if (beleg.buchungstyp === "ausgabe") return "Dokumentierter Betrag";
   return isReceiptReceived(beleg) ? "Erhaltener Betrag" : "Vorgemerkter Betrag";
 }
 
-export function getReceiptAmountNote(beleg: KassenBelegData): string {
+export function getReceiptAmountNote(
+  beleg: KassenBelegData,
+  documentType: ReceiptDocumentType = "receipt"
+): string {
   const label = getReceiptPaymentLabel(beleg.zahlart);
   const datum = formatReceiptDate(beleg.kassen_datum || beleg.created_at);
+  if (documentType === "payment_request") {
+    return `Zahlungsinformation erstellt am ${datum}. Der Zahlungseingang wird anschließend automatisch abgeglichen.`;
+  }
   if (beleg.buchungstyp === "ausgabe") {
     return `Ausgabe am ${datum} im Kassenbereich der Praxis dokumentiert.`;
   }
@@ -143,15 +193,25 @@ export function getReceiptAmountNote(beleg: KassenBelegData): string {
   return `${label} erhalten am ${datum} im Kassenbereich der Praxis.`;
 }
 
-export function getReceiptBookingLabel(beleg: KassenBelegData): string {
+export function getReceiptBookingLabel(
+  beleg: KassenBelegData,
+  documentType: ReceiptDocumentType = "receipt"
+): string {
+  if (documentType === "payment_request") return "Überweisung offen";
   if (beleg.buchungstyp === "ausgabe") return "Praxis-Ausgabe";
   if (!isReceiptReceived(beleg)) return "Zahlung angekündigt";
   return "Patientenzahlung";
 }
 
-export function getReceiptFilename(beleg: KassenBelegData, variant: ReceiptVariant): string {
+export function getReceiptFilename(
+  beleg: KassenBelegData,
+  variant: ReceiptVariant,
+  documentType: ReceiptDocumentType = "receipt"
+): string {
   const basis =
-    beleg.buchungstyp === "ausgabe"
+    documentType === "payment_request"
+      ? "Zahlungsinformation"
+      : beleg.buchungstyp === "ausgabe"
       ? "Kassenbeleg"
       : variant === "patient"
       ? "Zahlungsquittung"
@@ -168,16 +228,19 @@ export function buildReceiptPreviewHref(
     returnTo?: string | null;
     autoPrint?: boolean;
     mode?: "preview" | "pdf";
+    documentType?: ReceiptDocumentType;
   }
 ): string {
   const params = new URLSearchParams();
   const variant = options?.variant && options.variant !== "praxis" ? options.variant : null;
   const format = options?.format && options.format !== "a4" ? options.format : null;
   const returnTo = sanitizeReturnTo(options?.returnTo || null);
+  const documentType = options?.documentType === "payment_request" ? "payment_request" : null;
 
   if (variant) params.set("variant", variant);
   if (format) params.set("format", format);
   if (returnTo) params.set("returnTo", returnTo);
+  if (documentType) params.set("document", documentType);
   if (options?.autoPrint) params.set("autoPrint", "1");
   if (options?.mode === "pdf") params.set("mode", "pdf");
 
@@ -191,16 +254,19 @@ export function buildReceiptPdfHref(
     variant?: ReceiptVariant;
     format?: ReceiptFormat;
     disposition?: ReceiptPdfDisposition;
+    documentType?: ReceiptDocumentType;
   }
 ): string {
   const params = new URLSearchParams();
   const variant = options?.variant && options.variant !== "praxis" ? options.variant : null;
   const format = options?.format && options.format !== "a4" ? options.format : null;
   const disposition = options?.disposition === "inline" ? "inline" : null;
+  const documentType = options?.documentType === "payment_request" ? "payment_request" : null;
 
   if (variant) params.set("variant", variant);
   if (format) params.set("format", format);
   if (disposition) params.set("disposition", disposition);
+  if (documentType) params.set("document", documentType);
 
   const query = params.toString();
   return `/api/kasse/beleg/${id}/pdf${query ? `?${query}` : ""}`;

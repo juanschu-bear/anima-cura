@@ -7,8 +7,10 @@ import {
   canRenderPatientReceipt,
   getReceiptFilename,
   loadKassenBeleg,
+  parseReceiptDocumentType,
   parseReceiptFormat,
   parseReceiptVariant,
+  resolveReceiptDocumentType,
 } from "@/lib/kasse-receipt";
 
 export const runtime = "nodejs";
@@ -71,11 +73,17 @@ export async function GET(
   }
 
   const format = parseReceiptFormat(request.nextUrl.searchParams.get("format"));
+  const documentType = resolveReceiptDocumentType(
+    beleg,
+    parseReceiptDocumentType(request.nextUrl.searchParams.get("document"))
+  );
   const requestedVariant = parseReceiptVariant(request.nextUrl.searchParams.get("variant"));
-  const variant = canRenderPatientReceipt(beleg) ? requestedVariant : "praxis";
+  const variant = documentType === "payment_request"
+    ? "patient"
+    : canRenderPatientReceipt(beleg) ? requestedVariant : "praxis";
   const disposition = request.nextUrl.searchParams.get("disposition") === "inline" ? "inline" : "attachment";
   const targetUrl = new URL(
-    buildReceiptPreviewHref(params.id, { variant, format, mode: "pdf" }),
+    buildReceiptPreviewHref(params.id, { variant, format, mode: "pdf", documentType }),
     request.nextUrl.origin
   );
 
@@ -128,7 +136,7 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `${disposition}; filename="${getReceiptFilename(beleg, variant)}"`,
+        "Content-Disposition": `${disposition}; filename="${getReceiptFilename(beleg, variant, documentType)}"`,
         "Cache-Control": "no-store",
       },
     });

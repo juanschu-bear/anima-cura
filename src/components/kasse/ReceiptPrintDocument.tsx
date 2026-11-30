@@ -4,6 +4,7 @@ import {
   canRenderPatientReceipt,
   formatReceiptAmount,
   formatReceiptDate,
+  formatReceiptIban,
   formatReceiptQuarter,
   getReceiptAmountLabel,
   getReceiptAmountNote,
@@ -14,26 +15,33 @@ import {
   getReceiptPatientNumber,
   getReceiptPaymentLabel,
   type KassenBelegData,
+  type ReceiptDocumentType,
   type ReceiptFormat,
   type ReceiptVariant,
 } from "@/lib/kasse-receipt";
+import { t } from "@/lib/i18n";
 
 export default function ReceiptPrintDocument({
   beleg,
   variant,
   format,
+  documentType,
 }: {
   beleg: KassenBelegData;
   variant: ReceiptVariant;
   format: ReceiptFormat;
+  documentType: ReceiptDocumentType;
 }) {
-  const activeVariant: ReceiptVariant = canRenderPatientReceipt(beleg) ? variant : "praxis";
+  const activeVariant: ReceiptVariant = documentType === "payment_request"
+    ? "patient"
+    : canRenderPatientReceipt(beleg) ? variant : "praxis";
   const patientCopy = activeVariant === "patient";
   const paymentLabel = getReceiptPaymentLabel(beleg.zahlart);
   const patientName = getReceiptPatientName(beleg);
   const patientNumber = getReceiptPatientNumber(beleg);
   const bookingDate = formatReceiptDate(beleg.kassen_datum || beleg.created_at);
-  const title = getReceiptDocumentTitle(beleg, activeVariant);
+  const title = getReceiptDocumentTitle(beleg, activeVariant, documentType);
+  const transferReference = beleg.zweck?.trim() || `Behandlung ${patientNumber}`;
   const leftColumn = [
     { key: "Patient", value: patientName },
     { key: "Patientennr.", value: patientNumber, mono: true },
@@ -50,6 +58,7 @@ export default function ReceiptPrintDocument({
       className={styles.sheet}
       data-format={format}
       data-variant={activeVariant}
+      data-document-type={documentType}
       data-receipt-ready="true"
     >
       <header className={styles.head}>
@@ -80,25 +89,62 @@ export default function ReceiptPrintDocument({
       </header>
 
       <section className={styles.titleSection}>
-        <span className={styles.variant}>{patientCopy ? "Patientenkopie" : "Praxisexemplar"}</span>
+        <span className={styles.variant}>
+          {documentType === "payment_request" ? t("kasse.document.paymentRequest", "de") : patientCopy ? "Patientenkopie" : "Praxisexemplar"}
+        </span>
         <h1 className={styles.title}>{title}</h1>
-        <p className={styles.intro}>{getReceiptIntro(beleg, activeVariant)}</p>
+        <p className={styles.intro}>{getReceiptIntro(beleg, activeVariant, documentType)}</p>
       </section>
 
       <section className={styles.amount}>
         <div>
-          <div className={styles.amountLabel}>{getReceiptAmountLabel(beleg)}</div>
+          <div className={styles.amountLabel}>{getReceiptAmountLabel(beleg, documentType)}</div>
           <div className={`${styles.amountValue} ${styles.mono}`}>
             {formatReceiptAmount(beleg.betrag, beleg.buchungstyp)}
           </div>
-          <div className={styles.amountNote}>{getReceiptAmountNote(beleg)}</div>
+          <div className={styles.amountNote}>{getReceiptAmountNote(beleg, documentType)}</div>
         </div>
 
         <div className={styles.amountMeta}>
           <span className={styles.chip}>{paymentLabel}</span>
-          <strong>Buchungsart: {getReceiptBookingLabel(beleg)}</strong>
+          <strong>Buchungsart: {getReceiptBookingLabel(beleg, documentType)}</strong>
         </div>
       </section>
+
+      {beleg.buchungstyp === "einnahme" ? (
+        <section className={styles.bankDetails}>
+          <div className={styles.bankHeading}>
+            <div>
+              <span className={styles.bankEyebrow}>{t("kasse.document.transferData", "de")}</span>
+              <h2>{t("kasse.document.bankDetails", "de")}</h2>
+            </div>
+            <span className={styles.bankName}>{PRAXIS_STAMMDATEN.bank}</span>
+          </div>
+          <div className={styles.bankGrid}>
+            <div>
+              <span>{t("kasse.document.accountHolder", "de")}</span>
+              <strong>{PRAXIS_STAMMDATEN.kontoinhaber}</strong>
+            </div>
+            <div>
+              <span>IBAN</span>
+              <strong className={styles.mono}>{formatReceiptIban(PRAXIS_STAMMDATEN.iban)}</strong>
+            </div>
+            <div>
+              <span>BIC</span>
+              <strong className={styles.mono}>{PRAXIS_STAMMDATEN.bic}</strong>
+            </div>
+            <div>
+              <span>{t("kasse.document.amount", "de")}</span>
+              <strong className={styles.mono}>{formatReceiptAmount(beleg.betrag, "einnahme")}</strong>
+            </div>
+          </div>
+          <div className={styles.referenceBox}>
+            <span>{t("kasse.document.reference", "de")}</span>
+            <strong>{transferReference}</strong>
+            <small>{t("kasse.document.referenceHint", "de")}</small>
+          </div>
+        </section>
+      ) : null}
 
       <section className={styles.details}>
         <div className={styles.detailColumn}>
@@ -127,7 +173,7 @@ export default function ReceiptPrintDocument({
         </section>
       ) : null}
 
-      {patientCopy ? (
+      {patientCopy && documentType === "receipt" ? (
         <section className={styles.sign}>
           <div className={styles.signLine}>Unterschrift, Stempel der Praxis</div>
           <div className={styles.signLine}>Ort, Datum</div>

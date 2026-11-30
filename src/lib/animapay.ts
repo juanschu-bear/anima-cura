@@ -45,7 +45,7 @@ export function generateVerwendungszweck(
  * Default practice bank details (configurable)
  */
 export const defaultPraxisBank: Omit<GiroCodeData, "betrag" | "verwendungszweck"> = {
-  empfaenger: "Praxis Dr. Maria Schubert",
-  iban: "DE89 3704 0044 0532 0130 00", // Demo IBAN
-  bic: "COBADEFFXXX",
+  empfaenger: "Dr. Maria Elena Schubert",
+  iban: "DE03 8605 5592 1090 1189 41",
+  bic: "WELADE8LXXX",
 };

@@ -6,10 +6,13 @@ import { canAccessPath, getDefaultDashboardPath } from "@/lib/auth";
 import { getAuthenticatedAppUser } from "@/lib/db/supabase-server";
 import {
   buildReceiptPreviewHref,
+  canRenderPaymentRequest,
   canRenderPatientReceipt,
   loadKassenBeleg,
+  parseReceiptDocumentType,
   parseReceiptFormat,
   parseReceiptVariant,
+  resolveReceiptDocumentType,
   sanitizeReturnTo,
 } from "@/lib/kasse-receipt";
 
@@ -28,12 +31,14 @@ export default async function ReceiptPrintPage({
     returnTo?: string;
     autoPrint?: string;
     mode?: string;
+    document?: string;
   };
 }) {
   const user = await getAuthenticatedAppUser();
   const nextHref = buildReceiptPreviewHref(params.id, {
     variant: parseReceiptVariant(searchParams.variant),
     format: parseReceiptFormat(searchParams.format),
+    documentType: parseReceiptDocumentType(searchParams.document),
   });
 
   if (!user) {
@@ -50,13 +55,19 @@ export default async function ReceiptPrintPage({
   if (!beleg) notFound();
 
   const format = parseReceiptFormat(searchParams.format);
+  const documentType = resolveReceiptDocumentType(
+    beleg,
+    parseReceiptDocumentType(searchParams.document)
+  );
   const requestedVariant = parseReceiptVariant(searchParams.variant);
-  const variant = canRenderPatientReceipt(beleg) ? requestedVariant : "praxis";
+  const variant = documentType === "payment_request"
+    ? "patient"
+    : canRenderPatientReceipt(beleg) ? requestedVariant : "praxis";
   const returnTo = sanitizeReturnTo(searchParams.returnTo);
   const pdfMode = searchParams.mode === "pdf";
   const autoPrint = searchParams.autoPrint === "1" && !pdfMode;
   const pendingHinweis =
-    !canRenderPatientReceipt(beleg) && beleg.buchungstyp !== "ausgabe"
+    documentType === "receipt" && !canRenderPatientReceipt(beleg) && beleg.buchungstyp !== "ausgabe"
       ? "Diese Zahlung ist erst vorgemerkt. Eine Patientenkopie wird aus Sicherheitsgründen erst freigegeben, sobald der echte Geldeingang im Praxiskonto verbucht ist."
       : null;
 
@@ -69,8 +80,9 @@ export default async function ReceiptPrintPage({
           belegId={beleg.id}
           variant={variant}
           format={format}
+          documentType={documentType}
           returnTo={returnTo}
-          allowPatientCopy={canRenderPatientReceipt(beleg)}
+          allowPatientCopy={canRenderPatientReceipt(beleg) || canRenderPaymentRequest(beleg)}
           autoPrint={autoPrint}
           pendingHinweis={pendingHinweis}
         />
@@ -78,7 +90,7 @@ export default async function ReceiptPrintPage({
 
       <div className={`${pdfMode ? "" : "overflow-x-auto px-4 py-6"} print:p-0`}>
         <div className={`${pdfMode ? "" : "flex min-w-max justify-center"} print:block`}>
-          <ReceiptPrintDocument beleg={beleg} variant={variant} format={format} />
+          <ReceiptPrintDocument beleg={beleg} variant={variant} format={format} documentType={documentType} />
         </div>
       </div>
     </div>

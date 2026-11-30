@@ -6,7 +6,13 @@ import QRCode from "qrcode";
 import { createBrowserClient } from "@/lib/db/supabase";
 import { usePatienten } from "@/hooks/useData";
 import { Modal } from "@/components/ui";
-import { buildReceiptPdfHref, buildReceiptPreviewHref } from "@/lib/kasse-receipt";
+import { useAppStore } from "@/hooks/useAppStore";
+import { t } from "@/lib/i18n";
+import {
+  buildReceiptPdfHref,
+  buildReceiptPreviewHref,
+  type ReceiptDocumentType,
+} from "@/lib/kasse-receipt";
 
 // Empfangskonto der Praxis (Patientenkonto, steht auf jeder Rechnung).
 const PRAXIS_NAME = "Dr. Maria Elena Schubert";
@@ -132,6 +138,7 @@ function epcPayload(betrag: number, zweck: string): string {
 const supabase = createBrowserClient();
 
 export default function KassePage() {
+  const { locale } = useAppStore();
   const heute = useMemo(() => isoFromLocalDate(new Date()), []);
   const [buchungstyp, setBuchungstyp] = useState<"einnahme" | "ausgabe">("einnahme");
   const [patSearch, setPatSearch] = useState("");
@@ -140,7 +147,7 @@ export default function KassePage() {
   const [betrag, setBetrag] = useState("");
   const [zahlart, setZahlart] = useState<(typeof ZAHLARTEN)[number]["key"]>("qr_ueberweisung");
   const [guthaben, setGuthaben] = useState<number | null>(null);
-  const [bestaetigung, setBestaetigung] = useState<{ kzId: string; name: string; betrag: number; zahlart: string; datum: string; rest: number | null; buchungstyp: "einnahme" | "ausgabe" } | null>(null);
+  const [bestaetigung, setBestaetigung] = useState<{ kzId: string; name: string; betrag: number; zahlart: string; datum: string; rest: number | null; buchungstyp: "einnahme" | "ausgabe"; documentType: ReceiptDocumentType } | null>(null);
   const [notiz, setNotiz] = useState("");
   const [leistung, setLeistung] = useState<string>(LEISTUNGEN[0]);
   const [zweckManuell, setZweckManuell] = useState<string | null>(null);
@@ -570,6 +577,7 @@ export default function KassePage() {
         datum: buchungsdatum,
         rest: buchungstyp === "einnahme" && zahlart === "guthaben" ? Math.max(0, (guthaben ?? 0) - b) : null,
         buchungstyp,
+        documentType: buchungstyp === "einnahme" && zahlart === "ueberweisung" ? "payment_request" : "receipt",
       });
     }
 
@@ -589,6 +597,14 @@ export default function KassePage() {
     if (kassenTag !== buchungsdatum) setKassenTag(buchungsdatum);
     else ladeTagesliste();
   }
+
+  const detailDocumentType: ReceiptDocumentType = detail
+    && detail.buchungstyp === "einnahme"
+    && ["qr_ueberweisung", "ueberweisung"].includes(detail.zahlart)
+    && !detail.transaktion_id
+      ? "payment_request"
+      : "receipt";
+  const detailVariant = detail?.buchungstyp === "einnahme" ? "patient" as const : "praxis" as const;
 
   return (
     <div className="space-y-5">
@@ -800,6 +816,24 @@ export default function KassePage() {
               <p className="text-lg font-bold">{qrInfo.betrag.toLocaleString("de-DE", { minimumFractionDigits: 2 })} €</p>
               <p className="text-xs text-praxis-400">Verwendungszweck: {qrInfo.zweck}</p>
               <p className="text-xs text-praxis-400">Patient scannt mit der Banking-App, alle Felder sind vorausgefüllt.</p>
+              <div className="flex flex-wrap justify-center gap-2 pt-2">
+                <a
+                  className="btn-secondary text-xs"
+                  href={buildReceiptPreviewHref(qrInfo.kzId, { variant: "patient", documentType: qrInfo.eingegangen ? "receipt" : "payment_request", returnTo: "/kasse" })}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {t(qrInfo.eingegangen ? "kasse.document.openReceipt" : "kasse.document.openPayment", locale)}
+                </a>
+                <a
+                  className="btn-secondary text-xs"
+                  href={buildReceiptPdfHref(qrInfo.kzId, { variant: "patient", documentType: qrInfo.eingegangen ? "receipt" : "payment_request" })}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {t(qrInfo.eingegangen ? "kasse.document.saveReceiptPdf" : "kasse.document.savePaymentPdf", locale)}
+                </a>
+              </div>
               {qrInfo.eingegangen ? (
                 <p className="flex items-center justify-center gap-1 text-sm font-semibold text-[#5f9339]">
                   <Check size={16} /> Zahlung eingegangen
@@ -1025,28 +1059,28 @@ export default function KassePage() {
               </div>
             ) : null}
             <a
-              href={buildReceiptPreviewHref(detail.id, { returnTo: "/kasse" })}
+              href={buildReceiptPreviewHref(detail.id, { variant: detailVariant, documentType: detailDocumentType, returnTo: "/kasse" })}
               target="_blank"
               rel="noreferrer"
               className="btn-secondary block w-full text-center text-xs"
             >
-              Belegvorschau öffnen
+              {t(detailDocumentType === "payment_request" ? "kasse.document.openPayment" : detail.buchungstyp === "einnahme" ? "kasse.document.openReceipt" : "kasse.document.openInternal", locale)}
             </a>
             <a
-              href={buildReceiptPdfHref(detail.id, { disposition: "inline" })}
+              href={buildReceiptPdfHref(detail.id, { variant: detailVariant, documentType: detailDocumentType, disposition: "inline" })}
               target="_blank"
               rel="noreferrer"
               className="btn-secondary block w-full text-center text-xs"
             >
-              PDF ansehen
+              {t(detailDocumentType === "payment_request" ? "kasse.document.viewPaymentPdf" : detail.buchungstyp === "einnahme" ? "kasse.document.viewReceiptPdf" : "kasse.document.viewInternalPdf", locale)}
             </a>
             <a
-              href={buildReceiptPdfHref(detail.id)}
+              href={buildReceiptPdfHref(detail.id, { variant: detailVariant, documentType: detailDocumentType })}
               target="_blank"
               rel="noreferrer"
               className="btn-secondary block w-full text-center text-xs"
             >
-              Als PDF speichern
+              {t(detailDocumentType === "payment_request" ? "kasse.document.savePaymentPdf" : detail.buchungstyp === "einnahme" ? "kasse.document.saveReceiptPdf" : "kasse.document.saveInternalPdf", locale)}
             </a>
             {(!detail.transaktion_id || detail.buchungstyp === "ausgabe") ? (
               loeschBestaetigung ? (
@@ -1065,7 +1099,13 @@ export default function KassePage() {
           </div>
         ) : null}
       </Modal>
-      <Modal open={!!bestaetigung} onClose={() => setBestaetigung(null)} title={bestaetigung?.buchungstyp === "ausgabe" ? "Ausgabe erfasst" : "Zahlung erfasst"}>
+      <Modal
+        open={!!bestaetigung}
+        onClose={() => setBestaetigung(null)}
+        title={bestaetigung?.documentType === "payment_request"
+          ? t("kasse.document.created", locale)
+          : bestaetigung?.buchungstyp === "ausgabe" ? "Ausgabe erfasst" : "Zahlung erfasst"}
+      >
         {bestaetigung && (
           <div className="space-y-3">
             <div className="flex items-center gap-3">
@@ -1085,27 +1125,38 @@ export default function KassePage() {
             <div className="flex gap-2 pt-1">
               <a
                 className="ac-btn-primary"
-                href={buildReceiptPreviewHref(bestaetigung.kzId, { returnTo: "/kasse" })}
+                href={buildReceiptPreviewHref(bestaetigung.kzId, {
+                  variant: bestaetigung.buchungstyp === "einnahme" ? "patient" : "praxis",
+                  documentType: bestaetigung.documentType,
+                  returnTo: "/kasse",
+                })}
                 target="_blank"
                 rel="noreferrer"
               >
-                Beleg öffnen
+                {t(bestaetigung.documentType === "payment_request" ? "kasse.document.openPayment" : bestaetigung.buchungstyp === "einnahme" ? "kasse.document.openReceipt" : "kasse.document.openInternal", locale)}
               </a>
               <a
                 className="ac-chip"
-                href={buildReceiptPdfHref(bestaetigung.kzId, { disposition: "inline" })}
+                href={buildReceiptPdfHref(bestaetigung.kzId, {
+                  variant: bestaetigung.buchungstyp === "einnahme" ? "patient" : "praxis",
+                  documentType: bestaetigung.documentType,
+                  disposition: "inline",
+                })}
                 target="_blank"
                 rel="noreferrer"
               >
-                PDF ansehen
+                {t(bestaetigung.documentType === "payment_request" ? "kasse.document.viewPaymentPdf" : bestaetigung.buchungstyp === "einnahme" ? "kasse.document.viewReceiptPdf" : "kasse.document.viewInternalPdf", locale)}
               </a>
               <a
                 className="ac-chip"
-                href={buildReceiptPdfHref(bestaetigung.kzId)}
+                href={buildReceiptPdfHref(bestaetigung.kzId, {
+                  variant: bestaetigung.buchungstyp === "einnahme" ? "patient" : "praxis",
+                  documentType: bestaetigung.documentType,
+                })}
                 target="_blank"
                 rel="noreferrer"
               >
-                Als PDF speichern
+                {t(bestaetigung.documentType === "payment_request" ? "kasse.document.savePaymentPdf" : bestaetigung.buchungstyp === "einnahme" ? "kasse.document.saveReceiptPdf" : "kasse.document.saveInternalPdf", locale)}
               </a>
               <button className="ac-chip" onClick={() => setBestaetigung(null)}>Schließen</button>
             </div>
