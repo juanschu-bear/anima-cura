@@ -11,6 +11,25 @@ export type PatientInvoiceDocument = {
     section: string; tariff: string; category: string | null; reasonRefs: string[]}>;
   reasons: Array<{key: string; text: string}>;
 };
+type PatientInvoiceDocumentRpc = (name:"patient_invoice_documents_for_access")=>PromiseLike<{data:unknown;error:InvoiceReadError}>;
+/**
+ * Independent patient-scoped list path. It deliberately uses only the
+ * authenticated RPC so a temporary billing-record outage cannot hide PDFs
+ * which the patient is already authorised to read.
+ */
+export async function resolvePatientInvoiceDocuments(rpc:PatientInvoiceDocumentRpc){
+  const result=await rpc("patient_invoice_documents_for_access");
+  if(result.error||!Array.isArray(result.data))return {documents:null,error:result.error??{code:"invoice_source_unavailable"}};
+  const rows=result.data.filter((value):value is Record<string,unknown>=>Boolean(value)&&typeof value==="object");
+  if(rows.length!==result.data.length||rows.some(value=>typeof value.id!=="string"||typeof value.invoiceNumber!=="string"))return {documents:null,error:{code:"invoice_source_unavailable"}};
+  const nullableNumber=(value:unknown)=>value===null||value===undefined||value===""?null:Number.isFinite(Number(value))?Number(value):null;
+  const documents=rows
+    .map(value=>({...value,linkedOpenItemId:null,
+      patientCents:nullableNumber(value.patientCents),grossCents:nullableNumber(value.grossCents),
+      positions:Array.isArray(value.positions)?value.positions:[],reasons:Array.isArray(value.reasons)?value.reasons:[]
+    } as PatientInvoiceDocument));
+  return {documents,error:null};
+}
 export function patientInvoiceProof(document: PatientInvoiceDocument) {
   return {id: document.id, ...(document.patientId ? {patientId: document.patientId} : {}), quartal: document.quarter, art: document.art, pdf: true as const,
     positionen: document.positions.map(p => ({datum: p.date, nr: p.code ?? p.category, text: p.text,

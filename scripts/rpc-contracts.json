@@ -408,6 +408,18 @@
       ]
     },
     {
+      "file": "src/app/api/patient/rechnungen/route.ts",
+      "sha256": "4373ece14802079b44c3b531a76fe8ea67eab621490e1c102ab721b60d20d706",
+      "proof": "The fallback invoice list uses only the authenticated cookie/JWT client after getUser and an authoritative patient user_profiles check. The restricted definer function resolves auth.uid() through invoice_portal_patient_scope and exposes only documents for that account; the route never retries this RPC with the service client.",
+      "calls": [
+        {
+          "name": "patient_invoice_documents_for_access",
+          "signature": "public.patient_invoice_documents_for_access()",
+          "role": "authenticated"
+        }
+      ]
+    },
+    {
       "file": "src/lib/scribe-template-history-service.ts",
       "sha256": "c3d46239e6549fe20a264cdb9cbb44182d7c4228451e6f8b5cb8dd0d8ffa83e8",
       "proof": "Reviewed client provenance: template mutations use the explicit service client only after workspace actor authorization. Historical reads accept an injected server-only client after the billing-export login and practice-permission checks; they never accept patient identity or perform writes. The sole RPC remains service-role-only.",
@@ -764,7 +776,7 @@
     },
     {
       "file": "src/lib/patient-invoice-documents.ts",
-      "sha256": "f779377ecb4cfa02c31b48a17c7fc930070ac9eb9b7b066f55189c2ef292c4b0"
+      "sha256": "c16b10344663b6e074020f764d652686db6fff0b04197f637e2c8588051f3824"
     },
     {
       "file": "src/app/api/animahost/whatsapp/route.ts",

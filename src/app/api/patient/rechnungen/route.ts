@@ -5,7 +5,7 @@ import { createServerClient } from "@/lib/db/supabase";
 import { resolveOpenItemAmount, resolvePaidItemAmount, resolveOpenItemStatus } from "@/lib/open-items";
 import { projectInvoicePaymentGuidance } from "@/lib/patient-payment-guidance";
 import { createServerComponentClient } from "@/lib/db/supabase-server";
-import { attachPatientInvoiceDocuments, type PatientInvoiceDocument } from "@/lib/patient-invoice-documents";
+import { attachPatientInvoiceDocuments, resolvePatientInvoiceDocuments, type PatientInvoiceDocument } from "@/lib/patient-invoice-documents";
 import {loadUploadedPatientInvoices,isPublishedQuarterSummary} from "@/lib/patient-uploaded-invoices";
 import { loadPatientImmediateInvoices } from "@/lib/patient-immediate-invoices";
 
@@ -73,12 +73,13 @@ export async function GET() {
   ));
 
   const historicalIds=new Set<string>([...(shared?.records??[]).flatMap((r:any)=>r.history.map((h:any)=>h.documentId)),...(shared?.unmatchedHistory??[]).map((h:any)=>h.id)]);
-  const commonDocuments:PatientInvoiceDocument[]|null=shared?.records?.map((r:any)=>({id:r.id,patientId:r.patientId,invoiceNumber:r.invoiceNumber,date:r.date,reference:r.reference??null,quarter:r.quarter,art:r.art,patientCents:r.amountCents,grossCents:r.amountCents,linkedOpenItemId:r.payment?.openItemId??null,positions:r.positions,reasons:r.reasons}));
+  const fallbackDocuments=shared?{documents:null,error:null}:await resolvePatientInvoiceDocuments(()=>session.rpc("patient_invoice_documents_for_access"));
+  const commonDocuments:PatientInvoiceDocument[]|null=shared?.records?.map((r:any)=>({id:r.id,patientId:r.patientId,invoiceNumber:r.invoiceNumber,date:r.date,reference:r.reference??null,quarter:r.quarter,art:r.art,patientCents:r.amountCents,grossCents:r.amountCents,linkedOpenItemId:r.payment?.openItemId??null,positions:r.positions,reasons:r.reasons}))??fallbackDocuments.documents;
   const documents:PatientInvoiceDocument[]=commonDocuments??[];
   const uploads=await loadUploadedPatientInvoices(supabase,patientIds,new Set(documents.map(d=>d.id)))
     .then(items=>({items,status:"available" as const}))
     .catch(()=>({items:[],status:"unavailable" as const}));
-  const availability=patientInvoiceAvailability({documents:commonDocuments?null:{code:"invoice_record_unavailable"},editions:null,memberships:membershipsError});
+  const availability=patientInvoiceAvailability({documents:commonDocuments?null:fallbackDocuments.error??{code:"invoice_record_unavailable"},editions:null,memberships:membershipsError});
   if(availability.status==="unavailable"){
     // Operational evidence only: no patient, invoice, JWT or database error text.
     const recorded=await supabase.from("audit_log").insert({id:crypto.randomUUID(),tabelle:"patient_invoice_read",

@@ -9,6 +9,15 @@ test('Every original is returned; unmatched invoices have unknown payment status
  const docs=Array.from({length:25},(_,i)=>({...doc,id:'doc-'+i,linkedOpenItemId:null}));
  const result=attachPatientInvoiceDocuments([],docs);assert.equal(result.length,25);assert.ok(result.every(r=>'paymentStatusKnown' in r&&r.paymentStatusKnown===false&&r.offen===0&&r.status==='beleg'&&r.paymentActionAllowed===false));
 });
+test('Authenticated document RPC remains a complete fallback when billing records are unavailable',async()=>{
+ const {resolvePatientInvoiceDocuments}=await import('../../patient-invoice-documents');
+ const result=await resolvePatientInvoiceDocuments(async()=>({data:[{...doc,patientCents:'12345',grossCents:'12345'}],error:null}));
+ assert.equal(result.error,null);assert.equal(result.documents?.length,1);assert.equal(result.documents?.[0].patientCents,12345);assert.equal(result.documents?.[0].linkedOpenItemId,null);
+ const unknown=await resolvePatientInvoiceDocuments(async()=>({data:[{...doc,patientCents:null,grossCents:null}],error:null}));assert.equal(unknown.documents?.[0].patientCents,null);
+ const failed=await resolvePatientInvoiceDocuments(async()=>({data:null,error:{code:'PGRST000'}}));
+ assert.equal(failed.documents,null);assert.equal(failed.error?.code,'PGRST000');
+ const malformed=await resolvePatientInvoiceDocuments(async()=>({data:[{invoiceNumber:'123'}],error:null}));assert.equal(malformed.documents,null);
+});
 test('No loose invoice-number fallback can attach an unrelated patient document',()=>{
  const result=attachPatientInvoiceDocuments([{id:'other-open-item',rechnung_nr:'000123'}],[doc]);assert.equal(result[0].beleg,null);assert.equal(result.length,2);
 });
