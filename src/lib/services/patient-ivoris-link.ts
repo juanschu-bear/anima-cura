@@ -36,6 +36,18 @@ export function selectUniqueIvorisIdentityCandidate(
   return matches.length === 1 ? matches[0] : null;
 }
 
+export async function ensurePatientIvorisId(
+  db: DbClient,
+  dokuId: string,
+  patient: PatientIdentity
+): Promise<PatientIdentity> {
+  const linked = patient.ivoris_id?.trim()
+    ? patient
+    : await repairDokuPatientIvorisLink(db, dokuId, patient);
+  if (linked.ivoris_id?.trim()) return linked;
+  return recoverStalePatientIvorisLink(db, linked);
+}
+
 export async function repairDokuPatientIvorisLink(
   db: DbClient,
   dokuId: string,

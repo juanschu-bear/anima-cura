@@ -16,11 +16,14 @@ import {
 } from "@/lib/api/ivoris-doku-client";
 import {
   decideIvorisDirectoryAction,
+  directoryManualReviewCause,
+  filteredPatientSearchIsComplete,
   type DirectoryStrategyResult,
 } from "@/lib/services/animasign-ivoris-directory";
 import { buildAnamnesisSummaryText } from "@/lib/services/animasign-anamnesis-summary";
 import {
   formatManualReviewError,
+  isAnimaSignIdentityHold,
   isNonRetryableIvorisResponse,
 } from "@/lib/services/animasign-sync-status";
 
@@ -185,10 +188,7 @@ export function isTransientIvorisAvailabilityError(error: unknown) {
 
 export function isIvorisPatientNotFoundResponse(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return (
-    /AddDocument fehlgeschlagen \(400\)/i.test(message) &&
-    /patient with Id .* could not be found/i.test(message)
-  );
+  return /patient with Id .+ could not be found/i.test(message);
 }
 
 type SyncAttemptContext = {
@@ -754,6 +754,22 @@ async function markStageSuccess(
   }
 }
 
+async function visibleSyncError(
+  db: DbClient,
+  submissionId: string,
+  stage: SyncStage,
+  errorText: string
+) {
+  if (stage !== "document" || isAnimaSignIdentityHold(errorText)) return errorText;
+  const { data } = await db
+    .from("anamnese_submissions")
+    .select("ivoris_patient_error, ivoris_sync_error")
+    .eq("id", submissionId)
+    .maybeSingle();
+  const patientError = data?.ivoris_patient_error || data?.ivoris_sync_error;
+  return isAnimaSignIdentityHold(patientError) ? patientError : errorText;
+}
+
 async function markStageFailure(
   db: DbClient,
   submissionId: string,
@@ -767,7 +783,7 @@ async function markStageFailure(
     [nextRetryColumn(stage)]: computeNextRetryAt(retryCount),
     [permanentFailureColumn(stage)]: false,
     [stageErrorColumn(stage)]: errorText,
-    ivoris_sync_error: errorText,
+    ivoris_sync_error: await visibleSyncError(db, submissionId, stage, errorText),
   };
 
   const { error } = await db
@@ -780,19 +796,37 @@ async function markStageFailure(
   }
 }
 
+function directoryHoldMessage(
+  stage: SyncStage,
+  submission: Pick<SubmissionRow, "vorname" | "nachname">,
+  birthday: string,
+  summary: string[]
+) {
+  const who = `${submission.vorname ?? "Unbekannt"} ${submission.nachname ?? ""}`.trim();
+  const counts = summary.join(", ") || "keine";
+  if (directoryManualReviewCause(summary) === "not_absence") {
+    return `${stage === "patient" ? "Patient-Sync" : "Dokument-Sync"} findet fuer ${who} (${birthday}) keine belegte Akte und auch keine sichere Abwesenheit. Es wird niemand automatisch angelegt. Treffer: ${counts}.`;
+  }
+  if (stage === "patient") {
+    return `Patient-Sync braucht manuelle Ivoris-Zuordnung fuer ${who} (${birthday}). Ivoris liefert mehrere moegliche Treffer. Treffer: ${counts}.`;
+  }
+  return `Dokument-Sync braucht manuelle Ivoris-Zuordnung fuer ${who} (${birthday}). Ivoris liefert keine eindeutige Person. Treffer: ${counts}.`;
+}
+
 async function markStageManualReview(
   db: DbClient,
   submissionId: string,
   stage: SyncStage,
   reason: string
 ) {
+  const stored = formatManualReviewError(reason);
   const patch = {
     [syncedColumn(stage)]: false,
     [retryColumn(stage)]: MAX_SYNC_ATTEMPTS,
     [nextRetryColumn(stage)]: null,
     [permanentFailureColumn(stage)]: true,
-    [stageErrorColumn(stage)]: formatManualReviewError(reason),
-    ivoris_sync_error: formatManualReviewError(reason),
+    [stageErrorColumn(stage)]: stored,
+    ivoris_sync_error: await visibleSyncError(db, submissionId, stage, stored),
   };
 
   const { error } = await db
@@ -1164,7 +1198,7 @@ async function findReusableIvorisPatientIdFromPriorSubmissions(
 async function recoverIvorisPatientIdFromDirectory(
   db: DbClient,
   submission: SubmissionRow
-): Promise<string> {
+): Promise<string | null> {
   const firstname = normalizeMatchValue(submission.vorname);
   const lastname = normalizeMatchValue(submission.nachname);
   const birthday = toIsoDateOrNull(submission.geburtsdatum);
@@ -1179,13 +1213,23 @@ async function recoverIvorisPatientIdFromDirectory(
   }
 
   const strategyCounts: string[] = [];
+  let ambiguous = false;
+  let incomplete = false;
 
   const pickRecoveredId = async (
     label: string,
     searchParams: Record<string, string | undefined>
   ) => {
     const payload = await searchIvorisPatients(searchParams);
-    const matches = (Array.isArray(payload) ? payload : []).filter(
+    if (!filteredPatientSearchIsComplete(payload)) {
+      incomplete = true;
+      strategyCounts.push(`${label}=unvollstaendig`);
+      console.warn(
+        `[ANIMASIGN][IVORIS] directory recovery submission=${submission.id} strategy=${label} incomplete`
+      );
+      return null;
+    }
+    const matches = (payload as unknown[]).filter(
       (entry): entry is Record<string, unknown> =>
         Boolean(
           entry &&
@@ -1199,6 +1243,11 @@ async function recoverIvorisPatientIdFromDirectory(
       `[ANIMASIGN][IVORIS] directory recovery submission=${submission.id} strategy=${label} candidates=${matches.length}`
     );
     strategyCounts.push(`${label}=${matches.length}`);
+
+    if (matches.length > 1) {
+      ambiguous = true;
+      return null;
+    }
 
     if (matches.length !== 1) {
       return null;
@@ -1222,27 +1271,28 @@ async function recoverIvorisPatientIdFromDirectory(
       lastname: submission.nachname ?? undefined,
       birthday,
     });
-    if (recoveredId) {
+    if (recoveredId && !ambiguous) {
       return recoveredId;
     }
   }
 
-  if (email) {
+  if (email && !ambiguous) {
     const recoveredId = await pickRecoveredId("email+birthday", {
       email,
       birthday,
     });
-    if (recoveredId) {
+    if (recoveredId && !ambiguous) {
       return recoveredId;
     }
   }
 
   for (const phone of phoneCandidates) {
+    if (ambiguous) break;
     const byPhone = await pickRecoveredId("phone+birthday", {
       phone,
       birthday,
     });
-    if (byPhone) {
+    if (byPhone && !ambiguous) {
       return byPhone;
     }
 
@@ -1250,16 +1300,24 @@ async function recoverIvorisPatientIdFromDirectory(
       mobile: phone,
       birthday,
     });
-    if (byMobile) {
+    if (byMobile && !ambiguous) {
       return byMobile;
     }
   }
 
   console.warn(
-    `[ANIMASIGN][IVORIS] directory recovery failed for submission=${submission.id} name=${submission.vorname ?? ""} ${submission.nachname ?? ""} birthday=${birthday} email=${email ?? "-"} phones=${phoneCandidates.join(",") || "-"}`
+    `[ANIMASIGN][IVORIS] directory recovery failed for submission=${submission.id} name=${submission.vorname ?? ""} ${submission.nachname ?? ""} birthday=${birthday} email=${email ?? "-"} phones=${phoneCandidates.join(",") || "-"} counts=${strategyCounts.join(",") || "-"}`
   );
+  if (
+    strategyCounts.length > 0 &&
+    !ambiguous &&
+    !incomplete &&
+    directoryManualReviewCause(strategyCounts) === "not_absence"
+  ) {
+    return null;
+  }
   throw new ManualReviewRequiredError(
-    `Dokument-Sync braucht manuelle Ivoris-Zuordnung fuer ${submission.vorname ?? "Unbekannt"} ${submission.nachname ?? ""} (${birthday}). Ivoris liefert keine eindeutige Person. Treffer: ${strategyCounts.join(", ") || "keine"}.`,
+    directoryHoldMessage("document", submission, birthday, strategyCounts),
     "document"
   );
 }
@@ -1373,8 +1431,7 @@ async function findReusableIvorisPatientIdForNewSubmission(
     strategyResults.push({
       label,
       ids: Array.from(new Set(ids)),
-      // This connector's raw array has no verified total/page contract. It is not proof of a complete directory.
-      complete: false,
+      complete: filteredPatientSearchIsComplete(payload),
     });
   };
 
@@ -1417,7 +1474,7 @@ async function findReusableIvorisPatientIdForNewSubmission(
 
   if (decision.kind === "manual_review") {
     throw new ManualReviewRequiredError(
-      `Patient-Sync braucht manuelle Ivoris-Zuordnung fuer ${submission.vorname ?? "Unbekannt"} ${submission.nachname ?? ""} (${birthday}). Ivoris liefert mehrere moegliche Treffer. Treffer: ${decision.summary.join(", ") || "keine"}.`,
+      directoryHoldMessage("patient", submission, birthday, decision.summary),
       "patient"
     );
   }
@@ -1467,6 +1524,11 @@ async function resolveSubmissionPatientIvorisId(
 ): Promise<string | null> {
   const identity = await resolveIntakeIdentity(db, submission.id, false);
   if (identity.status === 'lookup_failed') throw new Error('identity_lookup_unavailable');
+  // A complete local miss is not a conflict. The patient stage creates the chart;
+  // the document waits instead of freezing the signed form.
+  if (identity.status === 'new_candidate') {
+    throw new Error('Dokument wartet auf die lokale Patientenakte.');
+  }
   if (identity.status !== 'matched') throw new ManualReviewRequiredError(`Patientenzuordnung nicht bestätigt: ${identity.reason}`, 'document');
   submission.patient_id = identity.patient_id!;
   submission.matched_patient_id = identity.patient_id!;
@@ -1535,19 +1597,33 @@ async function syncExistingPatient(
     const currentContacts = extractCurrentContacts(currentPatient);
     operations = buildExistingPatientUpdateOperations(currentContacts, submission);
   } catch (error) {
-    if (!isTransientIvorisAvailabilityError(error)) {
+    if (isIvorisPatientNotFoundResponse(error)) {
+      const recoveredPatient = await recoverIvorisPatientIdFromDirectory(db, submission);
+      if (!recoveredPatient || recoveredPatient === patientIvorisId) {
+        throw new ManualReviewRequiredError(
+          `IVORIS kennt die gespeicherte Patienten-ID ${patientIvorisId} nicht mehr und die Verzeichnissuche liefert keine andere eindeutige Akte.`,
+          "patient"
+        );
+      }
+      await persistRecoveredIvorisPatientLink(db, submission, patientIvorisId, recoveredPatient);
+      patientIvorisId = recoveredPatient;
+      const currentPatient = await fetchIvorisPatientById(patientIvorisId);
+      const currentContacts = extractCurrentContacts(currentPatient);
+      operations = buildExistingPatientUpdateOperations(currentContacts, submission);
+      metadata = { operations: operations.length, recoveredStalePatientId: true };
+    } else if (!isTransientIvorisAvailabilityError(error)) {
       throw error;
+    } else {
+      operations = buildFallbackExistingPatientUpdateOperations(submission);
+      metadata = {
+        operations: operations.length,
+        usedSubmissionFallback: true,
+        fallbackReason: error instanceof Error ? error.message : String(error),
+      };
+      console.warn(
+        `[ANIMASIGN][IVORIS] submission=${submission.id} patient=${patientIvorisId} using submission fallback after transient GetPatient failure`
+      );
     }
-
-    operations = buildFallbackExistingPatientUpdateOperations(submission);
-    metadata = {
-      operations: operations.length,
-      usedSubmissionFallback: true,
-      fallbackReason: error instanceof Error ? error.message : String(error),
-    };
-    console.warn(
-      `[ANIMASIGN][IVORIS] submission=${submission.id} patient=${patientIvorisId} using submission fallback after transient GetPatient failure`
-    );
   }
 
   if (operations.length === 0) {
@@ -1752,7 +1828,7 @@ async function syncDocumentStage(
       }
 
       const recoveredPatient = await recoverIvorisPatientIdFromDirectory(db, submission);
-      if (recoveredPatient === effectivePatient) {
+      if (!recoveredPatient || recoveredPatient === effectivePatient) {
         throw new ManualReviewRequiredError(
           `IVORIS kennt die gespeicherte Patienten-ID ${effectivePatient} nicht mehr und die Verzeichnissuche liefert keine andere eindeutige Akte.`,
           "document"

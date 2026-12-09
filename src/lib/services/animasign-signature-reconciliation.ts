@@ -1,6 +1,7 @@
 import { createServerClient } from "@/lib/db/supabase";
 import { downloadSignedPdf, getEnvelope } from "@/lib/documenso/client";
 import { syncAnimaSignSubmission } from "@/lib/services/animasign-ivoris-sync";
+import { isAnimaSignIdentityHold } from "@/lib/services/animasign-sync-status";
 import { syncSignedAnamnesisToPatientDocuments } from "@/lib/services/patient-document-sync";
 import { recordDocumensoServiceError } from "@/lib/services/animasign-service-observability";
 
@@ -156,6 +157,21 @@ async function finalizeSignedSubmission(params: {
       const errorText =
         syncResult.errors.join(" | ").slice(0, 1000) ||
         "Initialer Ivoris-Dokumentsync fehlgeschlagen";
+      if (!isAnimaSignIdentityHold(errorText)) {
+        await db
+          .from("anamnese_submissions")
+          .update({
+            ivoris_sync_error: errorText,
+            ivoris_doc_retry_count: 0,
+            ivoris_doc_next_retry_at: scheduleFastRetryAt(),
+            ivoris_doc_failed_permanently: false,
+          })
+          .eq("id", submission.id);
+      }
+    }
+  } catch (ivorisErr) {
+    const errorText = ivorisErr instanceof Error ? ivorisErr.message : String(ivorisErr);
+    if (!isAnimaSignIdentityHold(errorText)) {
       await db
         .from("anamnese_submissions")
         .update({
@@ -166,17 +182,6 @@ async function finalizeSignedSubmission(params: {
         })
         .eq("id", submission.id);
     }
-  } catch (ivorisErr) {
-    await db
-      .from("anamnese_submissions")
-      .update({
-        ivoris_sync_error:
-          ivorisErr instanceof Error ? ivorisErr.message : String(ivorisErr),
-        ivoris_doc_retry_count: 0,
-        ivoris_doc_next_retry_at: scheduleFastRetryAt(),
-        ivoris_doc_failed_permanently: false,
-      })
-      .eq("id", submission.id);
   }
 
   return { submissionId: submission.id, status: "completed", detail: signedPath };

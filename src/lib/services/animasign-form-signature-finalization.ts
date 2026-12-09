@@ -9,6 +9,7 @@ import {
 import { signPdfWithP12 } from "@/lib/animasign/x509-signing";
 import { createServerClient } from "@/lib/db/supabase";
 import { syncAnimaSignSubmission } from "@/lib/services/animasign-ivoris-sync";
+import { isAnimaSignIdentityHold } from "@/lib/services/animasign-sync-status";
 import { syncSignedAnamnesisToPatientDocuments } from "@/lib/services/patient-document-sync";
 
 type DbClient = ReturnType<typeof createServerClient>;
@@ -274,6 +275,23 @@ export async function persistFormSignatureFinalization(params: {
       const errorText =
         syncResult.errors.join(" | ").slice(0, 1000) ||
         "Initialer Ivoris-Dokumentsync fehlgeschlagen";
+      // A real identity hold is already stored by the sync stage. Overwriting it
+      // made the signed form look retryable while the worker could not claim it.
+      if (!isAnimaSignIdentityHold(errorText)) {
+        await db
+          .from("anamnese_submissions")
+          .update({
+            ivoris_sync_error: errorText,
+            ivoris_doc_retry_count: 0,
+            ivoris_doc_next_retry_at: scheduleFastRetryAt(),
+            ivoris_doc_failed_permanently: false,
+          })
+          .eq("id", record.submissionId);
+      }
+    }
+  } catch (error) {
+    const errorText = error instanceof Error ? error.message : String(error);
+    if (!isAnimaSignIdentityHold(errorText)) {
       await db
         .from("anamnese_submissions")
         .update({
@@ -284,16 +302,6 @@ export async function persistFormSignatureFinalization(params: {
         })
         .eq("id", record.submissionId);
     }
-  } catch (error) {
-    await db
-      .from("anamnese_submissions")
-      .update({
-        ivoris_sync_error: error instanceof Error ? error.message : String(error),
-        ivoris_doc_retry_count: 0,
-        ivoris_doc_next_retry_at: scheduleFastRetryAt(),
-        ivoris_doc_failed_permanently: false,
-      })
-      .eq("id", record.submissionId);
   }
 
   return { signedPath };

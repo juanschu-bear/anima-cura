@@ -198,4 +198,15 @@ const ANIMAHOST_ZUVERLAESSIGE_GESPRAECHE: Entwurf = {
  kurzEn: "Fewer unnecessary questions and no unsupported claims that an action is complete.",
  textEn: "AnimaHost uses details already provided and keeps the named child in context during short follow-up answers. It reassesses the patient when the subject changes. Additional name variants and possible typos produce candidates but do not confirm identity. Contradictory reply reviews are checked again. AnimaHost may claim an appointment was changed or information forwarded only with matching evidence of completion.",
 };
-export const VORBEREITETE_NEUIGKEITEN: Entwurf[] = [ANIMAHOST_ZUVERLAESSIGE_GESPRAECHE,ANIMAHOST_KIND_ZUORDNUNG,ANIMAHOST_FRAGT_NACH,ANIMAHOST_OHNE_FRISTEN,ANIMAHOST_ANGEHOERIGE,ANIMAHOST_GLOCKE,ANIMAHOST_ANTWORTQUALITAET,ANIMAHOST_ANLIEGEN,ZEITMASCHINE_ABSICHERUNG, NICHTS_GEHT_VERLOREN, BAUSTEINE_GLOCKE_INFOBOX];
+const KARTEIKARTE_WIEDERHOLT: Entwurf = {
+  slug: "2026-12-09-karteikarte-nachholen",
+  art: "hinweis",
+  bestaetigen: false,
+  titel: "Hängende Einträge werden nachgeholt",
+  kurz: "Bestätigte Notizen ohne Aktennummer werden erneut geschickt, sobald die Akte eindeutig ist.",
+  text: "Ein bestätigter Scribe-Eintrag, der bisher nicht in der Karteikarte ankam, wird erneut versucht. Fehlt nur die Aktennummer und gibt es genau eine passende Akte, wird der Text nachgetragen. Gibt es mehrere mögliche Akten oder stimmt der Name nicht eindeutig, bleibt der Eintrag stehen, bis ihr ihn in AnimaSign zuordnet. Es wird dabei niemand automatisch zusammengeführt.",
+  titelEn: "Stuck notes are sent again",
+  kurzEn: "Confirmed notes without a chart number are tried again once the chart is unambiguous.",
+  textEn: "A confirmed Scribe note that has not reached the chart yet is tried again. If only the chart number is missing and exactly one chart matches, the text is added. If several charts are possible or the name is not unambiguous, the note waits until you assign it in AnimaSign. Nobody is merged automatically.",
+};
+export const VORBEREITETE_NEUIGKEITEN: Entwurf[] = [KARTEIKARTE_WIEDERHOLT, ANIMAHOST_ZUVERLAESSIGE_GESPRAECHE,ANIMAHOST_KIND_ZUORDNUNG,ANIMAHOST_FRAGT_NACH,ANIMAHOST_OHNE_FRISTEN,ANIMAHOST_ANGEHOERIGE,ANIMAHOST_GLOCKE,ANIMAHOST_ANTWORTQUALITAET,ANIMAHOST_ANLIEGEN,ZEITMASCHINE_ABSICHERUNG, NICHTS_GEHT_VERLOREN, BAUSTEINE_GLOCKE_INFOBOX];

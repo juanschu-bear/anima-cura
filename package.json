@@ -44,6 +44,7 @@
     "repair:animasign-local-links": "tsx scripts/repair-animasign-local-links.ts",
     "repair:animasign-false-greens": "tsx scripts/repair-animasign-false-greens.ts",
     "repair:animasign-duplicate-submissions": "tsx scripts/repair-animasign-duplicate-submissions.ts",
+    "repair:animasign-integrity": "tsx scripts/repair-animasign-production-integrity.ts",
     "repair:patient-portal-access": "tsx scripts/repair-patient-portal-access.ts",
     "audit:patient-outreach": "tsx scripts/audit-patient-outreach.ts",
     "publish:billing-batch": "tsx scripts/publish-billing-batch.ts",
