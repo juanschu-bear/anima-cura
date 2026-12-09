@@ -4,8 +4,8 @@ import { createServerComponentClient } from "@/lib/db/supabase-server";
 import { addIvorisKarteiEintrag } from "@/lib/api/ivoris-doku-client";
 import { createServerClient } from "@/lib/db/supabase";
 import { appendStaffInitials } from "@/lib/scribe-identity";
-import { repairDokuPatientIvorisLink, type PatientIdentity } from "@/lib/services/patient-ivoris-link";
-import { buildScribeRetryFailurePatch } from "@/lib/services/scribe-ivoris-error";
+import { ensurePatientIvorisId, recoverStalePatientIvorisLink, type PatientIdentity } from "@/lib/services/patient-ivoris-link";
+import { buildScribeRetryFailurePatch, isScribePatientNotFoundError } from "@/lib/services/scribe-ivoris-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,8 +71,8 @@ export async function POST(_request: NextRequest, { params }: { params: { id: st
   }
 
   let patient = eintrag.patients as PatientIdentity | null;
-  if (patient && !patient.ivoris_id) {
-    patient = await repairDokuPatientIvorisLink(service, eintrag.id, patient);
+  if (patient) {
+    patient = await ensurePatientIvorisId(service, eintrag.id, patient);
   }
   if (!patient?.ivoris_id) {
     await supabase
@@ -101,12 +101,27 @@ export async function POST(_request: NextRequest, { params }: { params: { id: st
   const text = appendStaffInitials(`${prefix}${sourceText}`, eintrag.bestaetigt_kuerzel);
 
   try {
-    const result = await addIvorisKarteiEintrag({
-      patientIvorisId: patient.ivoris_id,
+    const entryPayload = {
       date: eintrag.termin_datum as string,
       text,
       tooth: zaehne.length === 1 ? zaehne[0] : undefined,
-    });
+    };
+    let result;
+    try {
+      result = await addIvorisKarteiEintrag({
+        patientIvorisId: patient.ivoris_id,
+        ...entryPayload,
+      });
+    } catch (error) {
+      if (!isScribePatientNotFoundError(error) || !patient) throw error;
+      const recovered = await recoverStalePatientIvorisLink(service, patient);
+      if (!recovered.ivoris_id || recovered.ivoris_id === patient.ivoris_id) throw error;
+      patient = recovered;
+      result = await addIvorisKarteiEintrag({
+        patientIvorisId: recovered.ivoris_id,
+        ...entryPayload,
+      });
+    }
 
     const { error: updError } = await supabase
       .from("doku_eintraege")

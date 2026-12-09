@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decideIvorisDirectoryAction } from "../animasign-ivoris-directory";
+import {
+  decideIvorisDirectoryAction,
+  directoryManualReviewCause,
+  filteredPatientSearchIsComplete,
+} from "../animasign-ivoris-directory";
 
 test("reuses a unique narrower hit instead of creating a duplicate", () => {
   const decision = decideIvorisDirectoryAction([
@@ -31,6 +35,39 @@ test("allows create when every strategy returns zero hits", () => {
   ]);
 
   assert.equal(decision.kind, "create");
+});
+
+test("a filtered patient search array is complete, any other body is not", () => {
+  assert.equal(filteredPatientSearchIsComplete([]), true);
+  assert.equal(filteredPatientSearchIsComplete([{ Id: "a" }]), true);
+  assert.equal(filteredPatientSearchIsComplete({ patients: [] }), false);
+  assert.equal(filteredPatientSearchIsComplete(null), false);
+});
+
+test("zero counts are not reported as several competing charts", () => {
+  assert.equal(
+    directoryManualReviewCause(["name+birthday=0", "email+birthday=0"]),
+    "not_absence"
+  );
+  assert.equal(
+    directoryManualReviewCause(["name+birthday=0", "email+birthday=2"]),
+    "multiple"
+  );
+});
+
+test("an empty filtered search may create, an empty non-array search may not", () => {
+  assert.equal(
+    decideIvorisDirectoryAction([
+      { label: "name+birthday", ids: [], complete: filteredPatientSearchIsComplete([]) },
+    ]).kind,
+    "create"
+  );
+  assert.equal(
+    decideIvorisDirectoryAction([
+      { label: "name+birthday", ids: [], complete: filteredPatientSearchIsComplete({ items: [] }) },
+    ]).kind,
+    "manual_review"
+  );
 });
 
 test('conflicting unique hits, incomplete searches and no executed search require review', () => {

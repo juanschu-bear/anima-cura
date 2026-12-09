@@ -248,6 +248,12 @@ test("detects the deterministic IVORIS stale-patient response", () => {
     ),
     false
   );
+  assert.equal(
+    isIvorisPatientNotFoundResponse(
+      new Error("IVORIS GetPatient abc fehlgeschlagen (400): The patient with Id abc could not be found.")
+    ),
+    true
+  );
 });
 
 test("builds fallback existing-patient operations from submission data", () => {

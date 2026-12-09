@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createServerClient } from "@/lib/db/supabase";
 import { downloadSignedPdf } from "@/lib/documenso/client";
 import { syncAnimaSignSubmission } from "@/lib/services/animasign-ivoris-sync";
+import { isAnimaSignIdentityHold } from "@/lib/services/animasign-sync-status";
 import { syncSignedAnamnesisToPatientDocuments } from "@/lib/services/patient-document-sync";
 import { hasCompletedPatientSignature } from "@/lib/services/animasign-completion";
 import {
@@ -164,6 +165,22 @@ export async function POST(request: Request) {
         const errorText =
           syncResult.errors.join(" | ").slice(0, 1000) ||
           "Initialer Ivoris-Dokumentsync fehlgeschlagen";
+        if (!isAnimaSignIdentityHold(errorText)) {
+          await supabase
+            .from("anamnese_submissions")
+            .update({
+              ivoris_sync_error: errorText,
+              ivoris_doc_retry_count: 0,
+              ivoris_doc_next_retry_at: scheduleFastRetryAt(),
+              ivoris_doc_failed_permanently: false,
+            })
+            .eq("id", submissionId);
+        }
+      }
+    } catch (ivorisErr) {
+      console.error("[IVORIS] PDF-Upload fehlgeschlagen (nicht-blockierend):", ivorisErr);
+      const errorText = ivorisErr instanceof Error ? ivorisErr.message : String(ivorisErr);
+      if (!isAnimaSignIdentityHold(errorText)) {
         await supabase
           .from("anamnese_submissions")
           .update({
@@ -174,18 +191,6 @@ export async function POST(request: Request) {
           })
           .eq("id", submissionId);
       }
-    } catch (ivorisErr) {
-      console.error("[IVORIS] PDF-Upload fehlgeschlagen (nicht-blockierend):", ivorisErr);
-      await supabase
-        .from("anamnese_submissions")
-        .update({
-          ivoris_sync_error:
-            ivorisErr instanceof Error ? ivorisErr.message : String(ivorisErr),
-          ivoris_doc_retry_count: 0,
-          ivoris_doc_next_retry_at: scheduleFastRetryAt(),
-          ivoris_doc_failed_permanently: false,
-        })
-        .eq("id", submissionId);
     }
 
     return NextResponse.json({ received: true });

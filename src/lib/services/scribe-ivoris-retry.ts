@@ -2,8 +2,8 @@ import { addIvorisKarteiEintrag } from "@/lib/api/ivoris-doku-client";
 import { createServerClient } from "@/lib/db/supabase";
 import { appendStaffInitials } from "@/lib/scribe-identity";
 import {
+  ensurePatientIvorisId,
   recoverStalePatientIvorisLink,
-  repairDokuPatientIvorisLink,
   type PatientIdentity,
 } from "@/lib/services/patient-ivoris-link";
 import {
@@ -171,8 +171,8 @@ export async function retryPendingScribeIvorisPushes(options: RetryOptions = {})
     let patient = (Array.isArray(eintrag.patients) ? eintrag.patients[0] : eintrag.patients) as
       | PatientIdentity
       | null;
-    if (patient && !patient.ivoris_id) {
-      patient = await repairDokuPatientIvorisLink(db, String(eintrag.id), patient);
+    if (patient) {
+      patient = await ensurePatientIvorisId(db, String(eintrag.id), patient);
     }
     const patientName = patient ? `${patient.vorname ?? ""} ${patient.nachname ?? ""}`.trim() || "Unbekannt" : "Unbekannt";
 
