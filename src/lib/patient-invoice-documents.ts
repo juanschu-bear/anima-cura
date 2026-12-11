@@ -30,6 +30,22 @@ export async function resolvePatientInvoiceDocuments(rpc:PatientInvoiceDocumentR
     } as PatientInvoiceDocument));
   return {documents,error:null};
 }
+/**
+ * The authenticated document RPC is the completeness boundary: every PDF the
+ * signed-in account may read is listed there. Billing records may enrich those
+ * rows with payment/open-item data, but a partial record response must never
+ * hide an otherwise authorised original document.
+ */
+export function mergePatientInvoiceDocuments(
+  detailed:PatientInvoiceDocument[]|null,
+  authorised:PatientInvoiceDocument[]|null,
+):PatientInvoiceDocument[]|null {
+  if(!detailed&&!authorised)return null;
+  const merged=new Map<string,PatientInvoiceDocument>();
+  for(const document of authorised??[])merged.set(document.id,document);
+  for(const document of detailed??[])merged.set(document.id,document);
+  return Array.from(merged.values());
+}
 export function patientInvoiceProof(document: PatientInvoiceDocument) {
   return {id: document.id, ...(document.patientId ? {patientId: document.patientId} : {}), quartal: document.quarter, art: document.art, pdf: true as const,
     positionen: document.positions.map(p => ({datum: p.date, nr: p.code ?? p.category, text: p.text,

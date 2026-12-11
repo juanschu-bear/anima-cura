@@ -409,8 +409,8 @@
     },
     {
       "file": "src/app/api/patient/rechnungen/route.ts",
-      "sha256": "4373ece14802079b44c3b531a76fe8ea67eab621490e1c102ab721b60d20d706",
-      "proof": "The fallback invoice list uses only the authenticated cookie/JWT client after getUser and an authoritative patient user_profiles check. The restricted definer function resolves auth.uid() through invoice_portal_patient_scope and exposes only documents for that account; the route never retries this RPC with the service client.",
+      "sha256": "7d33b8f0aeb05276a90e861b461eb348c07f5142638e00bd2db0a918dcec26f9",
+      "proof": "The complete invoice list uses only the authenticated cookie/JWT client after getUser and an authoritative patient user_profiles check. The restricted definer function resolves auth.uid() through invoice_portal_patient_scope and exposes only documents for that account; billing-record data may enrich that list but cannot broaden its scope, and the route never retries this RPC with the service client.",
       "calls": [
         {
           "name": "patient_invoice_documents_for_access",
@@ -776,7 +776,7 @@
     },
     {
       "file": "src/lib/patient-invoice-documents.ts",
-      "sha256": "c16b10344663b6e074020f764d652686db6fff0b04197f637e2c8588051f3824"
+      "sha256": "4265e66c149d6e6ea4747007641a58c56e170caf4542e56736ab0bf7c4ba04b1"
     },
     {
       "file": "src/app/api/animahost/whatsapp/route.ts",
